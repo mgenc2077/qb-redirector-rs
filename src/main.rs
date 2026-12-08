@@ -75,29 +75,32 @@ fn run() -> Result<(), String> {
 
     let config = config::load_or_create()?;
 
-    // Log into every instance up front and fetch its categories. An instance
-    // that is unreachable still shows up in the chooser, just without
-    // categories — the add step will surface its error if it gets picked.
+    // Log into every instance up front and fetch its categories. A failed
+    // login is shown right away with a retry button; an instance the user
+    // chooses to continue without still shows up in the chooser, just
+    // without categories, and asks for the login again if it gets picked.
     let mut clients: Vec<Client> = Vec::new();
+    let mut logged_in: Vec<bool> = Vec::new();
     let mut categories: Vec<Vec<String>> = Vec::new();
     for instance in &config.instances {
         let client = qbt::client()?;
         let base_url = instance.url.trim_end_matches('/');
-        let session = match (&instance.username, &instance.password) {
-            (Some(username), Some(password)) => qbt::login(&client, base_url, username, password),
-            _ => Ok(()),
+        let Some(session) = login_with_retry(&client, instance, true) else {
+            return Ok(()); // user cancelled
         };
-        categories.push(match session {
-            Ok(()) => qbt::fetch_categories(&client, base_url).unwrap_or_default(),
-            Err(_) => Vec::new(),
+        categories.push(if session {
+            qbt::fetch_categories(&client, base_url).unwrap_or_default()
+        } else {
+            Vec::new()
         });
+        logged_in.push(session);
         clients.push(client);
     }
 
     // A directory means "open folder with" batch mode: add every .torrent
     // inside it according to the folder's import-config.json.
     if Path::new(&target).is_dir() {
-        return run_folder_import(Path::new(&target), &config, &clients, &categories);
+        return run_folder_import(Path::new(&target), &config, &clients, &logged_in, &categories);
     }
 
     let (targets, default_index) = build_targets(&config.instances, &categories);
@@ -110,6 +113,9 @@ fn run() -> Result<(), String> {
     let client = &clients[picked.instance];
     let base_url = instance.url.trim_end_matches('/');
     let category = picked.category.as_deref();
+    if !logged_in[picked.instance] && login_with_retry(client, instance, false) != Some(true) {
+        return Ok(()); // user gave up on the login
+    }
 
     // Without a category there is no save path to inherit, so ask for one,
     // prefilled with the instance's default (a path on the server).
@@ -201,12 +207,40 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+/// Logs into the instance when it has credentials configured. A failure is
+/// shown with its real reason and a "Retry login" button, for as long as the
+/// user keeps retrying. Returns `Some(true)` once there is a session,
+/// `Some(false)` if the user chose to continue without this instance (only
+/// offered with `allow_skip`), and `None` if they cancelled.
+fn login_with_retry(client: &Client, instance: &Instance, allow_skip: bool) -> Option<bool> {
+    let (Some(username), Some(password)) = (&instance.username, &instance.password) else {
+        return Some(true); // no credentials configured -> nothing to log into
+    };
+    let base_url = instance.url.trim_end_matches('/');
+    loop {
+        let error = match qbt::login(client, base_url, username, password) {
+            Ok(()) => return Some(true),
+            Err(error) => error,
+        };
+        let message = format!(
+            "Could not log in to {} ({}):\n{}",
+            instance.name, base_url, error
+        );
+        match kdialog::login_failed_dialog(&message, allow_skip) {
+            kdialog::LoginChoice::Retry => continue,
+            kdialog::LoginChoice::Skip => return Some(false),
+            kdialog::LoginChoice::Cancel => return None,
+        }
+    }
+}
+
 /// Adds every .torrent in the folder, started immediately, with the category
 /// from import-config.json and the save path `<downloadPath>/<folder name>`.
 fn run_folder_import(
     folder: &Path,
     config: &config::Config,
     clients: &[Client],
+    logged_in: &[bool],
     categories: &[Vec<String>],
 ) -> Result<(), String> {
     let import = import::load(folder)?;
@@ -244,6 +278,9 @@ fn run_folder_import(
     let instance = &config.instances[instance_index];
     let client = &clients[instance_index];
     let base_url = instance.url.trim_end_matches('/');
+    if !logged_in[instance_index] && login_with_retry(client, instance, false) != Some(true) {
+        return Ok(()); // user gave up on the login
+    }
 
     let options = qbt::AddOptions {
         category: import.category.clone(),

@@ -23,7 +23,7 @@ Running without arguments or with dialogs headless will block or pop dialogs on 
 `main.rs` owns the flow; the other modules are thin and stateless:
 
 - `config.rs` — `~/.config/qb-redirector/config.toml` (`[[instances]]`: name, url, default, default_category, username, password), auto-generated on first run.
-- `kdialog.rs` — `std::process::Command` wrappers: `radiolist` (chooser), `checklist` (file selection), `input_box` (save path), `success_popup`, `error_dialog`. kdialog cancel = non-zero exit or empty stdout → treated as user cancel (silent exit 0).
+- `kdialog.rs` — `std::process::Command` wrappers: `radiolist` (chooser), `checklist` (file selection), `input_box` (save path), `success_popup`, `error_dialog`, `login_failed_dialog` (Retry login / Continue without it / Cancel). kdialog cancel = non-zero exit or empty stdout → treated as user cancel (silent exit 0).
 - `qbt.rs` — blocking reqwest client (rustls, cookie store, 15 s timeout) for the qBittorrent Web API; `AddOptions` centralizes the add-form logic.
 - `import.rs` — folder batch mode: `import-config.json` (`category`, `downloadPath`, `instance`), `.torrent` scan, save-path formula `downloadPath + "/" + folder name`.
 
@@ -36,6 +36,7 @@ Flow for single torrents: connect + login to every instance and fetch categories
 - **`autoTMM` decides whether the category's save path applies.** Category without explicit path → send `autoTMM=true`, or the torrent lands in the global default dir. Explicit `savepath` → must NOT send autoTMM, or it overrides the path. `AddOptions::auto_tmm()` encodes this; don't bypass it.
 - A magnet's file list is empty until metadata arrives, and metadata only downloads while the torrent is running — hence the brief start/stop dance before the checklist. Only metadata can transfer in that window, so nothing unwanted is downloaded.
 - Success for `/torrents/add` is any 2xx (204 observed through proxies), not literally 200.
+- **Any request without a valid session gets 403**, so a swallowed login failure shows up later as a misleading 403 on add. Login errors must be shown as they happen (`login_with_retry` in `main.rs`), never discarded.
 - Localhost auth bypass does not extend to remote/proxied access — instances generally need `username`/`password` in the config; qBittorrent temporarily bans an IP after a few failed logins.
 
 ## Releasing

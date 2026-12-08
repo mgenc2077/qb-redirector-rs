@@ -91,6 +91,53 @@ pub fn success_popup(message: &str) {
         .status();
 }
 
+/// What the user chose in the "login failed" dialog.
+#[derive(Debug, PartialEq)]
+pub enum LoginChoice {
+    Retry,
+    /// Carry on without this instance (only offered when `allow_skip`).
+    Skip,
+    Cancel,
+}
+
+fn login_failed_args(message: &str, allow_skip: bool) -> Vec<String> {
+    let mut args = vec![
+        if allow_skip { "--warningyesnocancel" } else { "--warningyesno" }.to_string(),
+        message.to_string(),
+        "--yes-label".to_string(),
+        "Retry login".to_string(),
+        "--no-label".to_string(),
+    ];
+    if allow_skip {
+        args.push("Continue without it".to_string());
+        args.push("--cancel-label".to_string());
+    }
+    args.push("Cancel".to_string());
+    args.push("--title".to_string());
+    args.push(TITLE.to_string());
+    args
+}
+
+/// Shows a login error with a "Retry login" button. With `allow_skip` there
+/// is also a "Continue without it" button. Closing the dialog cancels.
+pub fn login_failed_dialog(message: &str, allow_skip: bool) -> LoginChoice {
+    let status = Command::new("kdialog")
+        .args(login_failed_args(message, allow_skip))
+        .status();
+    // kdialog exits 0 for "yes", 1 for "no" and 2 for "cancel"; closing the
+    // window reports the last button.
+    match status.ok().and_then(|s| s.code()) {
+        Some(0) => LoginChoice::Retry,
+        Some(1) if allow_skip => LoginChoice::Skip,
+        Some(_) => LoginChoice::Cancel,
+        None => {
+            // kdialog could not run at all, so there is nobody to ask.
+            eprintln!("{TITLE}: {message}");
+            LoginChoice::Cancel
+        }
+    }
+}
+
 pub fn error_dialog(message: &str) {
     let result = Command::new("kdialog")
         .args(["--error", message, "--title", TITLE])
@@ -103,6 +150,38 @@ pub fn error_dialog(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_failed_buttons() {
+        assert_eq!(
+            login_failed_args("boom", true),
+            [
+                "--warningyesnocancel",
+                "boom",
+                "--yes-label",
+                "Retry login",
+                "--no-label",
+                "Continue without it",
+                "--cancel-label",
+                "Cancel",
+                "--title",
+                TITLE,
+            ]
+        );
+        assert_eq!(
+            login_failed_args("boom", false),
+            [
+                "--warningyesno",
+                "boom",
+                "--yes-label",
+                "Retry login",
+                "--no-label",
+                "Cancel",
+                "--title",
+                TITLE,
+            ]
+        );
+    }
 
     #[test]
     fn radiolist_marks_default_entry() {

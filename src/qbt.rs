@@ -22,7 +22,7 @@ pub fn login(
         .post(format!("{base_url}/api/v2/auth/login"))
         .form(&[("username", username), ("password", password)])
         .send()
-        .map_err(|e| format!("Login request failed: {e}"))?;
+        .map_err(|e| format!("Login request failed: {}", error_chain(&e)))?;
     let status = response.status();
     let body = response.text().unwrap_or_default();
     // qBittorrent 4.x answers 200 with "Ok." or "Fails."; 5.x answers 204
@@ -32,6 +32,20 @@ pub fn login(
     } else {
         Err(format!("Login failed (HTTP {}): {}", status.as_u16(), body.trim()))
     }
+}
+
+/// An error with all its causes; reqwest's own message stops at "error
+/// sending request" and leaves the reason (refused, timed out, TLS, DNS) to
+/// the source chain.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 /// Returns the instance's category names, sorted alphabetically.
@@ -257,6 +271,12 @@ fn check_add_response(status: u16) -> Result<(), String> {
     // bash prototype saw on localhost, so accept any 2xx.
     if (200..300).contains(&status) {
         Ok(())
+    } else if status == 401 || status == 403 {
+        // qBittorrent answers 403 to any request without a valid session.
+        Err(format!(
+            "Failed to add torrent. HTTP Status: {status} (not logged in: check this \
+             instance's username and password in config.toml)"
+        ))
     } else {
         Err(format!("Failed to add torrent. HTTP Status: {status}"))
     }
@@ -319,5 +339,6 @@ mod tests {
             check_add_response(415).unwrap_err(),
             "Failed to add torrent. HTTP Status: 415"
         );
+        assert!(check_add_response(403).unwrap_err().contains("not logged in"));
     }
 }

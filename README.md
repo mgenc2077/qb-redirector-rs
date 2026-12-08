@@ -48,6 +48,11 @@ with defaults on first run. Each `[[instances]]` block accepts:
 | `username`         | no       | Web UI login; needed unless the API is reachable without authentication.     |
 | `password`         | no       | Web UI password; both must be set for login to happen.                       |
 
+If logging in to an instance fails, a dialog shows the actual reason (wrong
+credentials, timeout, proxy error, …) with **Retry login**, **Continue
+without it** (the instance stays in the chooser without categories) and
+**Cancel** buttons.
+
 Example:
 
 ```toml
