@@ -40,6 +40,29 @@ pub fn radiolist(labels: &[String], default_index: usize) -> Result<Option<usize
     Ok(Some(index))
 }
 
+/// A `--geometry` value big enough to show the longest label and as many
+/// rows as fit. kdialog does not size list dialogs to their contents, so the
+/// size is estimated from the text (wide CJK characters count double) and
+/// capped so the dialog still fits a 1080p screen.
+fn list_geometry(labels: &[String]) -> String {
+    const CHAR_WIDTH: usize = 9; // px, generous for a 10pt UI font
+    const ROW_HEIGHT: usize = 30;
+    let columns = labels
+        .iter()
+        .map(|label| {
+            label
+                .chars()
+                .map(|c| if c >= '\u{2E80}' { 2 } else { 1 })
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
+    // Extra room for the checkbox, margins and scrollbar / prompt and buttons.
+    let width = (columns * CHAR_WIDTH + 120).clamp(500, 1600);
+    let height = (labels.len() * ROW_HEIGHT + 160).clamp(300, 900);
+    format!("{width}x{height}")
+}
+
 /// Shows a checklist with every entry preselected. Returns the indices of
 /// the entries left checked, or `None` if the user cancelled.
 pub fn checklist(question: &str, labels: &[String]) -> Result<Option<Vec<usize>>, String> {
@@ -49,6 +72,8 @@ pub fn checklist(question: &str, labels: &[String]) -> Result<Option<Vec<usize>>
         args.push(label.clone());
         args.push("on".to_string());
     }
+    args.push("--geometry".to_string());
+    args.push(list_geometry(labels));
     args.push("--title".to_string());
     args.push(TITLE.to_string());
     let output = Command::new("kdialog")
@@ -150,6 +175,20 @@ pub fn error_dialog(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_geometry_follows_content() {
+        // short list -> minimum size
+        assert_eq!(list_geometry(&["a.mkv".to_string()]), "500x300");
+        // 100 columns -> 100 * 9 + 120 wide; 10 rows -> 10 * 30 + 160 high
+        let labels = vec!["x".repeat(100); 10];
+        assert_eq!(list_geometry(&labels), "1020x460");
+        // wide characters count double
+        assert_eq!(list_geometry(&["あ".repeat(50)]), "1020x300");
+        // huge lists are capped
+        let labels = vec!["x".repeat(400); 200];
+        assert_eq!(list_geometry(&labels), "1600x900");
+    }
 
     #[test]
     fn login_failed_buttons() {
