@@ -8,7 +8,7 @@ platform: linux
 version: "${PKG_VERSION}"
 section: net
 priority: optional
-maintainer: mgenc <dev@wedo.com.tr>
+maintainer: mgenc <mgenc404@gmail.com>
 homepage: https://github.com/mgenc2077/qb-redirector-rs
 license: GPL-3.0-only
 description: >
